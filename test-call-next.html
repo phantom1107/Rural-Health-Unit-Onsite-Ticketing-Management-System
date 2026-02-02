@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Call Next</title>
+    <style>
+        body { font-family: Arial; padding: 20px; background: #f5f5f5; }
+        .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; }
+        h1 { color: #333; }
+        .btn { padding: 10px 20px; margin: 10px 5px; font-size: 14px; cursor: pointer; border: none; border-radius: 4px; }
+        .btn-primary { background: #007bff; color: white; }
+        .btn-primary:hover { background: #0056b3; }
+        .console { background: #222; color: #0f0; padding: 15px; border-radius: 4px; font-family: monospace; font-size: 12px; min-height: 300px; max-height: 500px; overflow-y: auto; margin-top: 20px; }
+        .log { margin: 2px 0; }
+        .info { color: #0f0; }
+        .error { color: #f00; }
+        .warn { color: #ff0; }
+        .debug { color: #0ff; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Test Call Next Function</h1>
+        
+        <div id="info">
+            <p><strong>Status:</strong> <span id="status">Loading queue data...</span></p>
+            <div id="queueInfo" style="margin-top: 15px;"></div>
+        </div>
+        
+        <button class="btn btn-primary" onclick="testCallNext()">Test Call Next (Longest Wait)</button>
+        <button class="btn btn-primary" onclick="clearLogs()">Clear Console</button>
+        
+        <div class="console" id="console"></div>
+    </div>
+
+    <script>
+        // Log to both browser console AND our test console
+        const consoleEl = document.getElementById('console');
+        const originalLog = console.log;
+        const originalError = console.error;
+        
+        function addLog(msg, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const line = document.createElement('div');
+            line.className = 'log ' + type;
+            line.textContent = `[${timestamp}] ${msg}`;
+            consoleEl.appendChild(line);
+            consoleEl.scrollTop = consoleEl.scrollHeight;
+            originalLog(msg);
+        }
+        
+        console.log = function(...args) {
+            addLog(args.join(' '), 'info');
+        };
+        
+        console.error = function(...args) {
+            addLog(args.join(' '), 'error');
+        };
+        
+        function clearLogs() {
+            consoleEl.innerHTML = '';
+            addLog('Console cleared', 'info');
+        }
+        
+        // Load queue data on page load
+        window.addEventListener('load', function() {
+            addLog('Page loaded, fetching queue data...', 'info');
+            
+            fetch('/RHU%20SYSTEM/public/api/queue.php?action=today')
+                .then(r => r.json())
+                .then(data => {
+                    addLog('Queue data received', 'debug');
+                    if (data.queue && data.queue.length > 0) {
+                        addLog(`Found ${data.queue.length} total tickets`, 'info');
+                        
+                        // Show all tickets
+                        const infoDiv = document.getElementById('queueInfo');
+                        infoDiv.innerHTML = '<h3>Available Tickets:</h3>';
+                        
+                        window.allTickets = data.queue;
+                        
+                        data.queue.forEach((ticket, idx) => {
+                            const created = new Date(ticket.created_at);
+                            const now = new Date();
+                            const waitMs = now - created;
+                            const waitSecs = Math.floor(waitMs / 1000);
+                            const waitMins = Math.floor(waitSecs / 60);
+                            
+                            const ticketDiv = document.createElement('div');
+                            ticketDiv.style.padding = '10px';
+                            ticketDiv.style.margin = '5px 0';
+                            ticketDiv.style.border = '1px solid #ddd';
+                            ticketDiv.style.borderRadius = '4px';
+                            ticketDiv.style.background = ticket.status === 'waiting' ? '#fffacd' : '#f0f0f0';
+                            
+                            ticketDiv.innerHTML = `
+                                <strong>Ticket ${idx + 1}:</strong> 
+                                ID: ${ticket.id}, 
+                                No: ${ticket.ticket_no}, 
+                                Status: <span style="color: ${ticket.status === 'waiting' ? 'green' : 'gray'}">${ticket.status}</span>,
+                                Wait Time: ${waitMins}m ${waitSecs % 60}s,
+                                Name: ${ticket.first_name} ${ticket.last_name}
+                            `;
+                            
+                            infoDiv.appendChild(ticketDiv);
+                            addLog(`Ticket ${idx + 1}: ID=${ticket.id}, No=${ticket.ticket_no}, Status=${ticket.status}, Wait=${waitMins}m ${waitSecs % 60}s`, 'debug');
+                        });
+                        
+                        // Find the longest waiting ticket
+                        const waitingTickets = data.queue.filter(t => t.status === 'waiting');
+                        if (waitingTickets.length > 0) {
+                            const now = new Date();
+                            let longestWait = null;
+                            let maxTime = -1;
+                            
+                            waitingTickets.forEach(t => {
+                                const wait = now - new Date(t.created_at);
+                                if (wait > maxTime) {
+                                    maxTime = wait;
+                                    longestWait = t;
+                                }
+                            });
+                            
+                            window.testTicket = longestWait;
+                            addLog(`Selected longest waiting ticket: ID=${longestWait.id}, No=${longestWait.ticket_no}`, 'info');
+                            document.getElementById('status').textContent = `Ready (${waitingTickets.length} waiting tickets)`;
+                        } else {
+                            addLog('No waiting tickets found', 'warn');
+                            document.getElementById('status').textContent = 'No waiting tickets';
+                        }
+                    } else {
+                        addLog('No tickets found in queue', 'warn');
+                        document.getElementById('status').textContent = 'No tickets in queue';
+                    }
+                })
+                .catch(err => {
+                    addLog('Error loading queue: ' + err.message, 'error');
+                    document.getElementById('status').textContent = 'Error loading queue';
+                });
+        });
+        
+        // Test the call next API
+        function testCallNext() {
+            if (!window.testTicket) {
+                addLog('No ticket loaded yet!', 'error');
+                return;
+            }
+            
+            const ticket = window.testTicket;
+            addLog('=== TESTING CALL NEXT ===', 'debug');
+            addLog(`Ticket ID: ${ticket.id}`, 'info');
+            addLog(`Ticket No: ${ticket.ticket_no}`, 'info');
+            
+            // Build payload
+            const payload = {
+                ticket_id: ticket.id,
+                ticket_no: ticket.ticket_no
+            };
+            
+            const jsonBody = JSON.stringify(payload);
+            addLog(`Payload: ${jsonBody}`, 'debug');
+            addLog(`Payload length: ${jsonBody.length} chars`, 'debug');
+            addLog(`Payload bytes: ${new Blob([jsonBody]).size} bytes`, 'debug');
+            
+            addLog('Sending request to API...', 'info');
+            
+            fetch('/RHU%20SYSTEM/public/api/queue.php?action=call', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: jsonBody,
+                credentials: 'same-origin'
+            })
+            .then(response => {
+                addLog(`Response status: ${response.status}`, 'info');
+                return response.json();
+            })
+            .then(data => {
+                addLog('API Response received', 'info');
+                
+                if (data.debug) {
+                    addLog('=== API DEBUG INFO ===', 'debug');
+                    addLog(`Raw input: "${data.debug.raw_input}"`, 'debug');
+                    addLog(`Raw length: ${data.debug.raw_length}`, 'debug');
+                    addLog(`Decoded: ${JSON.stringify(data.debug.decoded)}`, 'debug');
+                    addLog(`JSON error: ${data.debug.json_error}`, 'debug');
+                    addLog(`ticket_id extracted: ${data.debug.ticket_id}`, 'debug');
+                    addLog(`ticket_no extracted: ${data.debug.ticket_no}`, 'debug');
+                    addLog('=== END DEBUG ===', 'debug');
+                }
+                
+                if (data.success) {
+                    addLog('✓ SUCCESS! Ticket called successfully', 'info');
+                } else {
+                    addLog(`✗ FAILED: ${data.message}`, 'error');
+                }
+                
+                addLog(JSON.stringify(data, null, 2), 'debug');
+            })
+            .catch(err => {
+                addLog(`Network error: ${err.message}`, 'error');
+            });
+        }
+    </script>
+</body>
+</html>
